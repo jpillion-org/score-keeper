@@ -1,0 +1,38 @@
+name: Distribute Android APK (Mac Mini)
+
+on:
+  workflow_dispatch:
+    inputs:
+      groups:
+        description: "Firebase App Distribution tester groups"
+        required: true
+        default: "family"
+      release_notes:
+        description: "Release notes"
+        required: false
+        default: "Manual build"
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  distribute:
+    runs-on: [self-hosted, macOS]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build signed release APK
+        shell: bash -l {0}
+        run: |
+          source "$HOME/.android-keys/qnc-signing.env"
+          ./gradlew assembleRelease
+
+      - name: Upload to Firebase App Distribution
+        shell: bash -l {0}
+        env:
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID || '1:599959178942:android:b766857bb73df6f59658ef' }}
+          GROUPS: ${{ inputs.groups || 'family' }}
+          NOTES: ${{ inputs.release_notes || github.ref_name }}
+        run: |
+          qnc-distribute app/build/outputs/apk/release/app-release.apk \
+            "$FIREBASE_APP_ID" "$GROUPS" "$NOTES"

@@ -4,86 +4,88 @@ import androidx.compose.ui.graphics.Color
 
 data class PlayerColorStyle(
     val name: String,
-    val container: Color,
-    val content: Color,
-    val buttonContainer: Color,
+    val gradientStart: Color,
+    val gradientEnd: Color,
+    val accent: Color,
+    val content: Color = Color(0xFFF8FAFC),
+    val buttonContainer: Color = Color(0x2EFFFFFF),
 )
 
 /**
- * Curated high-contrast card palette inspired by the reference screenshot.
+ * Refined jewel-tone card palette with rich depth and guaranteed crisp white text contrast.
  */
 val PlayerColorPalette: List<PlayerColorStyle> = listOf(
     PlayerColorStyle(
-        name = "Charcoal",
-        container = Color(0xFF1D1F21),
-        content = Color(0xFFF3F5F7),
-        buttonContainer = Color(0x2BFFFFFF),
+        name = "Obsidian",
+        gradientStart = Color(0xFF282F3D),
+        gradientEnd = Color(0xFF1A1F29),
+        accent = Color(0xFF94A3B8),
     ),
     PlayerColorStyle(
         name = "Amber",
-        container = Color(0xFFD39200),
-        content = Color(0xFF231A04),
-        buttonContainer = Color(0x73FFF3D1),
+        gradientStart = Color(0xFFC97D06),
+        gradientEnd = Color(0xFF8C5103),
+        accent = Color(0xFFFBBF24),
     ),
     PlayerColorStyle(
         name = "Sky",
-        container = Color(0xFF53A3D8),
-        content = Color(0xFF0C2231),
-        buttonContainer = Color(0x6CE2F3FF),
+        gradientStart = Color(0xFF0284C7),
+        gradientEnd = Color(0xFF075985),
+        accent = Color(0xFF38BDF8),
     ),
     PlayerColorStyle(
         name = "Emerald",
-        container = Color(0xFF0A8B51),
-        content = Color(0xFFFFFFFF),
-        buttonContainer = Color(0x38FFFFFF),
+        gradientStart = Color(0xFF0B8A55),
+        gradientEnd = Color(0xFF065A38),
+        accent = Color(0xFF34D399),
     ),
     PlayerColorStyle(
-        name = "Yellow",
-        container = Color(0xFFCAC02B),
-        content = Color(0xFF221F05),
-        buttonContainer = Color(0x6EFFFBE0),
+        name = "Gold",
+        gradientStart = Color(0xFFA18307),
+        gradientEnd = Color(0xFF6B5604),
+        accent = Color(0xFFFACC15),
     ),
     PlayerColorStyle(
         name = "Ocean",
-        container = Color(0xFF0064A1),
-        content = Color(0xFFFFFFFF),
-        buttonContainer = Color(0x38FFFFFF),
+        gradientStart = Color(0xFF1D5FBF),
+        gradientEnd = Color(0xFF133C7D),
+        accent = Color(0xFF60A5FA),
     ),
     PlayerColorStyle(
         name = "Crimson",
-        container = Color(0xFFB81D1D),
-        content = Color(0xFFFFFFFF),
-        buttonContainer = Color(0x38FFFFFF),
+        gradientStart = Color(0xFFC1272D),
+        gradientEnd = Color(0xFF83161C),
+        accent = Color(0xFFF87171),
     ),
     PlayerColorStyle(
-        name = "Purple",
-        container = Color(0xFF7B2CBF),
-        content = Color(0xFFFFFFFF),
-        buttonContainer = Color(0x38FFFFFF),
+        name = "Violet",
+        gradientStart = Color(0xFF7C3AED),
+        gradientEnd = Color(0xFF4C1D95),
+        accent = Color(0xFFA78BFA),
     ),
     PlayerColorStyle(
         name = "Teal",
-        container = Color(0xFF0E8074),
-        content = Color(0xFFFFFFFF),
-        buttonContainer = Color(0x38FFFFFF),
+        gradientStart = Color(0xFF0F766E),
+        gradientEnd = Color(0xFF094B47),
+        accent = Color(0xFF2DD4BF),
     ),
     PlayerColorStyle(
-        name = "Orange",
-        container = Color(0xFFD85B17),
-        content = Color(0xFFFFFFFF),
-        buttonContainer = Color(0x38FFFFFF),
+        name = "Tangerine",
+        gradientStart = Color(0xFFD04A14),
+        gradientEnd = Color(0xFF8E2D09),
+        accent = Color(0xFFFB923C),
     ),
     PlayerColorStyle(
         name = "Rose",
-        container = Color(0xFFC2255C),
-        content = Color(0xFFFFFFFF),
-        buttonContainer = Color(0x38FFFFFF),
+        gradientStart = Color(0xFFBE185D),
+        gradientEnd = Color(0xFF801040),
+        accent = Color(0xFFF472B6),
     ),
     PlayerColorStyle(
         name = "Indigo",
-        container = Color(0xFF3B5BDB),
-        content = Color(0xFFFFFFFF),
-        buttonContainer = Color(0x38FFFFFF),
+        gradientStart = Color(0xFF4338CA),
+        gradientEnd = Color(0xFF2A2382),
+        accent = Color(0xFF818CF8),
     ),
 )
 
@@ -128,6 +130,7 @@ data class PlayerRoundScore(
     val playerId: String,
     val playerName: String,
     val colorIndex: Int,
+    val edits: List<ScoreHistoryEntry>,
     val delta: Int,
     val totalAfterRound: Int,
     val scoredInRound: Boolean,
@@ -137,6 +140,21 @@ data class RoundSummary(
     val round: Int,
     val playerScores: List<PlayerRoundScore>,
 )
+
+fun formatEditToken(entry: ScoreHistoryEntry): String = when (entry.mode) {
+    ScoreEntryMode.ADD -> "+${entry.inputValue}"
+    ScoreEntryMode.SUBTRACT -> "−${entry.inputValue}"
+    ScoreEntryMode.SET -> "=${entry.inputValue}"
+}
+
+fun formatEditChain(edits: List<ScoreHistoryEntry>, separator: String = " "): String =
+    edits.joinToString(separator = separator) { formatEditToken(it) }
+
+fun formatSignedDelta(delta: Int): String = when {
+    delta > 0 -> "+$delta"
+    delta < 0 -> "−${-delta}"
+    else -> "+0"
+}
 
 /**
  * Pure calculation for applying a score entry to a player's current score.
@@ -161,32 +179,13 @@ fun parseScoreInput(raw: String, mode: ScoreEntryMode): Int? {
 }
 
 /**
- * Determines which round a new score entry for [playerId] should be recorded in.
- *
- * Keeps back-to-back edits for the same player in the same round, while automatically
- * advancing to the next round once you cycle back to a player who already scored in
- * [currentRound] after another player scored (or after every player in a 1-player game).
+ * Returns chronological edits for each player in the active [currentRound].
  */
-fun resolveRoundForEntry(
-    state: ScoreBoardState,
-    playerId: String,
-): Int {
-    val currentRoundEntries = state.history.filter { it.round == state.currentRound }
-    if (currentRoundEntries.isEmpty()) return state.currentRound
-
-    val playerAlreadyScoredInRound = currentRoundEntries.any { it.playerId == playerId }
-    if (!playerAlreadyScoredInRound) return state.currentRound
-
-    if (state.players.size <= 1) return state.currentRound + 1
-
-    // history is stored newest-first; if the most recent entry in this round was a different
-    // player, cycling back to a player who already scored signals the start of the next round.
-    val lastEntryInRound = currentRoundEntries.first()
-    return if (lastEntryInRound.playerId != playerId) {
-        state.currentRound + 1
-    } else {
-        state.currentRound
-    }
+fun currentRoundEditsByPlayer(state: ScoreBoardState): Map<String, List<ScoreHistoryEntry>> {
+    return state.history
+        .asReversed()
+        .filter { it.round == state.currentRound }
+        .groupBy { it.playerId }
 }
 
 /**
@@ -251,15 +250,15 @@ fun findLeaderIds(players: List<Player>, highestWins: Boolean): Set<String> {
 }
 
 /**
- * Builds chronological round-by-round summaries (returned newest round first)
- * showing each player's net change during that round and running total after that round.
+ * Builds chronological round-by-round summaries (returned oldest round first: R1, R2, ..., RN)
+ * showing each player's individual edits in that round, net delta, and running total after that round.
  */
-fun buildRoundSummaries(state: ScoreBoardState): List<RoundSummary> {
-    if (state.history.isEmpty()) return emptyList()
+fun buildChronologicalRoundSummaries(state: ScoreBoardState): List<RoundSummary> {
+    if (state.history.isEmpty() && state.currentRound <= 1) return emptyList()
 
-    // History is newest-first; process oldest-first to track accurate running totals.
     val chronological = state.history.asReversed()
-    val rounds = chronological.map { it.round }.distinct().sorted()
+    val maxRound = maxOf(state.currentRound, chronological.maxOfOrNull { it.round } ?: 1)
+    val rounds = (1..maxRound).toList()
 
     val knownPlayers = linkedMapOf<String, Pair<String, Int>>()
     for (p in state.players) {
@@ -270,6 +269,7 @@ fun buildRoundSummaries(state: ScoreBoardState): List<RoundSummary> {
             knownPlayers[entry.playerId] = entry.playerName to 0
         }
     }
+    if (knownPlayers.isEmpty()) return emptyList()
 
     val runningTotals = mutableMapOf<String, Int>()
     for (id in knownPlayers.keys) {
@@ -281,27 +281,28 @@ fun buildRoundSummaries(state: ScoreBoardState): List<RoundSummary> {
     for (round in rounds) {
         val roundEntries = chronological.filter { it.round == round }
         val roundStartTotals = runningTotals.toMap()
-        val scoredIds = mutableSetOf<String>()
+        val editsByPlayer = roundEntries.groupBy { it.playerId }
 
         for (entry in roundEntries) {
             runningTotals[entry.playerId] = entry.newScore
-            scoredIds.add(entry.playerId)
         }
 
         val playerRows = knownPlayers.entries.map { (playerId, meta) ->
             val start = roundStartTotals[playerId] ?: 0
             val end = runningTotals[playerId] ?: start
+            val playerEdits = editsByPlayer[playerId].orEmpty()
             PlayerRoundScore(
                 playerId = playerId,
                 playerName = meta.first,
                 colorIndex = meta.second,
+                edits = playerEdits,
                 delta = end - start,
                 totalAfterRound = end,
-                scoredInRound = playerId in scoredIds,
+                scoredInRound = playerEdits.isNotEmpty(),
             )
         }
         summaries.add(RoundSummary(round = round, playerScores = playerRows))
     }
 
-    return summaries.asReversed()
+    return summaries
 }

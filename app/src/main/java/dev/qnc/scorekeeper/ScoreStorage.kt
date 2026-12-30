@@ -3,23 +3,68 @@ package dev.qnc.scorekeeper
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
 private const val PREFS_NAME = "score_keeper_prefs"
 private const val KEY_STATE_JSON = "board_state_v1"
-private const val MAX_HISTORY_ITEMS = 300
+private const val STATE_FILE_NAME = "score_keeper_state_v2.json"
+private const val STATE_TMP_NAME = "score_keeper_state_v2.json.tmp"
+private const val MAX_HISTORY_ITEMS = 1000
 
+/**
+ * Durable local storage that persists game state atomically to internal storage (fsync + rename)
+ * with a synchronous SharedPreferences backup so closing the app or rebooting never loses progress.
+ */
 class ScoreStorage(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val stateFile = File(appContext.filesDir, STATE_FILE_NAME)
+    private val tempFile = File(appContext.filesDir, STATE_TMP_NAME)
 
+    @Synchronized
     fun load(): ScoreBoardState {
-        val raw = prefs.getString(KEY_STATE_JSON, null) ?: return defaultInitialState()
-        return runCatching { decodeState(raw) }.getOrElse { defaultInitialState() }
+        // Prefer atomic internal storage file, falling back to SharedPreferences (including v1.x data).
+        val fileJson = runCatching {
+            if (stateFile.exists() && stateFile.length() > 0L) stateFile.readText(Charsets.UTF_8) else null
+        }.getOrNull()
+
+        if (!fileJson.isNullOrBlank()) {
+            val decoded = runCatching { decodeState(fileJson) }.getOrNull()
+            if (decoded != null) return decoded
+        }
+
+        val prefsJson = prefs.getString(KEY_STATE_JSON, null)
+        if (!prefsJson.isNullOrBlank()) {
+            val decoded = runCatching { decodeState(prefsJson) }.getOrNull()
+            if (decoded != null) {
+                // Migrate immediately into atomic internal file storage.
+                save(decoded)
+                return decoded
+            }
+        }
+
+        return defaultInitialState()
     }
 
+    @Synchronized
     fun save(state: ScoreBoardState) {
         val json = encodeState(state)
-        prefs.edit().putString(KEY_STATE_JSON, json).apply()
+        // 1. Atomic file write with fsync so sudden process kill or phone reboot cannot corrupt state.
+        runCatching {
+            FileOutputStream(tempFile).use { fos ->
+                fos.write(json.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                fos.fd.sync()
+            }
+            if (!tempFile.renameTo(stateFile)) {
+                stateFile.writeText(json, Charsets.UTF_8)
+                tempFile.delete()
+            }
+        }
+        // 2. Synchronous SharedPreferences commit as secondary backup.
+        prefs.edit().putString(KEY_STATE_JSON, json).commit()
     }
 
     private fun defaultInitialState(): ScoreBoardState = ScoreBoardState(
