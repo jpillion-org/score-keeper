@@ -7,7 +7,7 @@ import java.util.UUID
 
 private const val PREFS_NAME = "score_keeper_prefs"
 private const val KEY_STATE_JSON = "board_state_v1"
-private const val MAX_HISTORY_ITEMS = 60
+private const val MAX_HISTORY_ITEMS = 300
 
 class ScoreStorage(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -28,12 +28,14 @@ class ScoreStorage(context: Context) {
             Player(id = UUID.randomUUID().toString(), name = "Player 2", score = 0, colorIndex = 3),
         ),
         highestWins = true,
+        currentRound = 1,
         history = emptyList(),
     )
 
     private fun encodeState(state: ScoreBoardState): String {
         val root = JSONObject()
         root.put("highestWins", state.highestWins)
+        root.put("currentRound", state.currentRound)
 
         val playersArr = JSONArray()
         for (p in state.players) {
@@ -59,6 +61,7 @@ class ScoreStorage(context: Context) {
                     put("newScore", h.newScore)
                     put("mode", h.mode.name)
                     put("inputValue", h.inputValue)
+                    put("round", h.round)
                     put("timestampMs", h.timestampMs)
                 },
             )
@@ -70,6 +73,7 @@ class ScoreStorage(context: Context) {
     private fun decodeState(raw: String): ScoreBoardState {
         val root = JSONObject(raw)
         val highestWins = root.optBoolean("highestWins", true)
+        val currentRound = root.optInt("currentRound", 1).coerceAtLeast(1)
 
         val players = mutableListOf<Player>()
         val playersArr = root.optJSONArray("players")
@@ -103,15 +107,19 @@ class ScoreStorage(context: Context) {
                         newScore = obj.optInt("newScore", 0),
                         mode = mode,
                         inputValue = obj.optInt("inputValue", 0),
+                        round = obj.optInt("round", 1).coerceAtLeast(1),
                         timestampMs = obj.optLong("timestampMs", 0L),
                     ),
                 )
             }
         }
 
+        val effectiveRound = maxOf(currentRound, history.maxOfOrNull { it.round } ?: 1)
+
         return ScoreBoardState(
             players = players,
             highestWins = highestWins,
+            currentRound = effectiveRound,
             history = history,
         )
     }

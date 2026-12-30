@@ -24,12 +24,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -39,7 +41,6 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -87,6 +88,7 @@ import java.util.UUID
 
 private val AppBackground = Color(0xFF121619)
 private val DialogSurface = Color(0xFF1C2126)
+private val CardDarkSurface = Color(0xFF252B32)
 private val MutedText = Color(0xFF9BA4AE)
 private val SubtleBorder = Color(0xFF2D353D)
 
@@ -94,6 +96,11 @@ private data class ActiveScoreEntry(
     val player: Player,
     val initialMode: ScoreEntryMode,
 )
+
+private enum class HistoryTab {
+    BY_ROUND,
+    LOG,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,11 +120,20 @@ fun ScoreKeeperScreen(
     var editingPlayer by remember { mutableStateOf<Player?>(null) }
     var showMenu by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
+    var historyTab by remember { mutableStateOf(HistoryTab.BY_ROUND) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showClearPlayersConfirm by remember { mutableStateOf(false) }
 
     val leaderIds = remember(boardState.players, boardState.highestWins) {
         findLeaderIds(boardState.players, boardState.highestWins)
+    }
+
+    val topThreeRanks = remember(boardState.players, boardState.highestWins) {
+        computeTopThreeRanks(boardState.players, boardState.highestWins)
+    }
+
+    val roundSummaries = remember(boardState) {
+        buildRoundSummaries(boardState)
     }
 
     val leaderTitle = remember(boardState.players, leaderIds) {
@@ -130,6 +146,7 @@ fun ScoreKeeperScreen(
     }
 
     fun applyScoreChange(player: Player, mode: ScoreEntryMode, amount: Int) {
+        val targetRound = resolveRoundForEntry(boardState, player.id)
         val newScore = computeNewScore(player.score, mode, amount)
         val entry = ScoreHistoryEntry(
             id = UUID.randomUUID().toString(),
@@ -139,6 +156,7 @@ fun ScoreKeeperScreen(
             newScore = newScore,
             mode = mode,
             inputValue = amount,
+            round = targetRound,
             timestampMs = System.currentTimeMillis(),
         )
         updateState { state ->
@@ -146,7 +164,8 @@ fun ScoreKeeperScreen(
                 players = state.players.map { p ->
                     if (p.id == player.id) p.copy(score = newScore) else p
                 },
-                history = (listOf(entry) + state.history).take(60),
+                currentRound = maxOf(state.currentRound, targetRound),
+                history = (listOf(entry) + state.history).take(300),
             )
         }
     }
@@ -154,12 +173,21 @@ fun ScoreKeeperScreen(
     fun undoLastChange() {
         val latest = boardState.history.firstOrNull() ?: return
         updateState { state ->
+            val remainingHistory = state.history.drop(1)
+            val nextRound = remainingHistory.maxOfOrNull { it.round } ?: 1
             state.copy(
                 players = state.players.map { p ->
                     if (p.id == latest.playerId) p.copy(score = latest.previousScore) else p
                 },
-                history = state.history.drop(1),
+                currentRound = nextRound.coerceAtLeast(1),
+                history = remainingHistory,
             )
+        }
+    }
+
+    fun startNextRound() {
+        updateState { state ->
+            state.copy(currentRound = state.currentRound + 1)
         }
     }
 
@@ -204,7 +232,7 @@ fun ScoreKeeperScreen(
                     )
                 }
 
-                // Center: Current leader & mode
+                // Center: Current leader, win mode, and active round
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -224,13 +252,13 @@ fun ScoreKeeperScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = if (boardState.highestWins) "Highest" else "Lowest",
+                        text = "${if (boardState.highestWins) "Highest" else "Lowest"} · Rd ${boardState.currentRound}",
                         color = MutedText,
                         fontSize = 12.sp,
                     )
                 }
 
-                // Right actions: Add player, History/Undo, Menu
+                // Right actions: Add player, Round History, Menu
                 IconButton(onClick = { showAddPlayerDialog = true }) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
@@ -243,7 +271,7 @@ fun ScoreKeeperScreen(
                 IconButton(onClick = { showHistorySheet = true }) {
                     Icon(
                         imageVector = Icons.Rounded.History,
-                        contentDescription = "Score history and undo",
+                        contentDescription = "Round history and undo",
                         tint = if (boardState.history.isNotEmpty()) Color(0xFFE6ECF2) else MutedText,
                         modifier = Modifier.size(23.dp),
                     )
@@ -263,12 +291,34 @@ fun ScoreKeeperScreen(
                         containerColor = DialogSurface,
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Reset all scores to 0", color = Color.White) },
+                            text = {
+                                Text(
+                                    "Start Round ${boardState.currentRound + 1}",
+                                    color = Color.White,
+                                )
+                            },
                             onClick = {
                                 showMenu = false
-                                showResetConfirm = true
+                                startNextRound()
                             },
                         )
+                        DropdownMenuItem(
+                            text = { Text("View round history", color = Color.White) },
+                            onClick = {
+                                showMenu = false
+                                showHistorySheet = true
+                            },
+                        )
+                        if (boardState.history.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Undo last score change", color = Color.White) },
+                                onClick = {
+                                    showMenu = false
+                                    undoLastChange()
+                                },
+                            )
+                        }
+                        HorizontalDivider(color = SubtleBorder)
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -308,16 +358,14 @@ fun ScoreKeeperScreen(
                                 updateState { it.copy(highestWins = !it.highestWins) }
                             },
                         )
-                        if (boardState.history.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text("Undo last score change", color = Color.White) },
-                                onClick = {
-                                    showMenu = false
-                                    undoLastChange()
-                                },
-                            )
-                        }
                         HorizontalDivider(color = SubtleBorder)
+                        DropdownMenuItem(
+                            text = { Text("Reset all scores to 0", color = Color.White) },
+                            onClick = {
+                                showMenu = false
+                                showResetConfirm = true
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("Clear all players", color = Color(0xFFFF7A7A)) },
                             onClick = {
@@ -380,13 +428,14 @@ fun ScoreKeeperScreen(
                     ) { _, player ->
                         PlayerScoreCard(
                             player = player,
-                            isLeader = player.id in leaderIds,
+                            rank = topThreeRanks[player.id],
                             onEditPlayer = { editingPlayer = player },
                             onSubtractTap = {
                                 activeScoreEntry = ActiveScoreEntry(player, ScoreEntryMode.SUBTRACT)
                             },
+                            // Default tapping the score directly to ADD (can switch to Sub/Set in dialog)
                             onScoreTap = {
-                                activeScoreEntry = ActiveScoreEntry(player, ScoreEntryMode.SET)
+                                activeScoreEntry = ActiveScoreEntry(player, ScoreEntryMode.ADD)
                             },
                             onAddTap = {
                                 activeScoreEntry = ActiveScoreEntry(player, ScoreEntryMode.ADD)
@@ -401,8 +450,12 @@ fun ScoreKeeperScreen(
     // Fast Numeric Score Entry Dialog
     activeScoreEntry?.let { entry ->
         val latestPlayer = boardState.players.find { it.id == entry.player.id } ?: entry.player
+        val previewRound = remember(boardState, latestPlayer.id) {
+            resolveRoundForEntry(boardState, latestPlayer.id)
+        }
         ScoreEntryDialog(
             player = latestPlayer,
+            roundNumber = previewRound,
             initialMode = entry.initialMode,
             onDismiss = { activeScoreEntry = null },
             onApply = { mode, amount ->
@@ -505,7 +558,7 @@ fun ScoreKeeperScreen(
         }
     }
 
-    // Score History & Undo Bottom Sheet
+    // Round History & Undo Bottom Sheet
     if (showHistorySheet) {
         ModalBottomSheet(
             onDismissRequest = { showHistorySheet = false },
@@ -523,64 +576,131 @@ fun ScoreKeeperScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(
-                        text = "Score History",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (boardState.history.isNotEmpty()) {
+                    Column {
+                        Text(
+                            text = "Round History",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Current: Round ${boardState.currentRound}",
+                            color = MutedText,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = { undoLastChange() },
+                            onClick = { startNextRound() },
                             border = BorderStroke(1.dp, SubtleBorder),
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Undo,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Undo Last", color = Color.White)
+                            Text("+ Rd ${boardState.currentRound + 1}", color = Color(0xFF7AC5F8), fontSize = 13.sp)
+                        }
+                        if (boardState.history.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { undoLastChange() },
+                                border = BorderStroke(1.dp, SubtleBorder),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Undo", color = Color.White, fontSize = 13.sp)
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                // Toggle between Round-by-Round table and flat change log
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AppBackground)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ModeSegmentButton(
+                        label = "By Round",
+                        selected = historyTab == HistoryTab.BY_ROUND,
+                        selectedColor = Color(0xFF2B88D8),
+                        modifier = Modifier.weight(1f),
+                        onClick = { historyTab = HistoryTab.BY_ROUND },
+                    )
+                    ModeSegmentButton(
+                        label = "All Changes",
+                        selected = historyTab == HistoryTab.LOG,
+                        selectedColor = Color(0xFF2B88D8),
+                        modifier = Modifier.weight(1f),
+                        onClick = { historyTab = HistoryTab.LOG },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
                 if (boardState.history.isEmpty()) {
                     Text(
-                        text = "No score changes yet.",
+                        text = "No rounds recorded yet. Add scores and each round will appear here.",
                         color = MutedText,
+                        fontSize = 14.sp,
                         modifier = Modifier.padding(vertical = 24.dp),
                     )
+                } else if (historyTab == HistoryTab.BY_ROUND) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp),
+                    ) {
+                        items(
+                            items = roundSummaries,
+                            key = { it.round },
+                        ) { summary ->
+                            RoundSummaryCard(
+                                summary = summary,
+                                isCurrentRound = summary.round == boardState.currentRound,
+                            )
+                        }
+                    }
                 } else {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 360.dp),
+                            .heightIn(max = 420.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp),
                     ) {
-                        itemsIndexed(boardState.history) { _, item ->
+                        items(
+                            items = boardState.history,
+                            key = { it.id },
+                        ) { item ->
                             val actionLabel = when (item.mode) {
                                 ScoreEntryMode.ADD -> "+${item.inputValue}"
                                 ScoreEntryMode.SUBTRACT -> "−${item.inputValue}"
-                                ScoreEntryMode.SET -> "set to ${item.inputValue}"
+                                ScoreEntryMode.SET -> "set ${item.inputValue}"
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF262C33))
+                                    .background(CardDarkSurface)
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = item.playerName,
+                                        text = "Rd ${item.round} · ${item.playerName}",
                                         color = Color.White,
                                         fontWeight = FontWeight.Medium,
                                         fontSize = 15.sp,
@@ -617,7 +737,7 @@ fun ScoreKeeperScreen(
             title = { Text("Reset all scores?", color = Color.White) },
             text = {
                 Text(
-                    "Set every player's score back to 0 and clear score history.",
+                    "Set every player's score back to 0, reset to Round 1, and clear round history.",
                     color = MutedText,
                 )
             },
@@ -627,6 +747,7 @@ fun ScoreKeeperScreen(
                         updateState { state ->
                             state.copy(
                                 players = state.players.map { it.copy(score = 0) },
+                                currentRound = 1,
                                 history = emptyList(),
                             )
                         }
@@ -661,7 +782,11 @@ fun ScoreKeeperScreen(
                 Button(
                     onClick = {
                         updateState { state ->
-                            state.copy(players = emptyList(), history = emptyList())
+                            state.copy(
+                                players = emptyList(),
+                                currentRound = 1,
+                                history = emptyList(),
+                            )
                         }
                         showClearPlayersConfirm = false
                     },
@@ -680,9 +805,160 @@ fun ScoreKeeperScreen(
 }
 
 @Composable
+private fun RoundSummaryCard(
+    summary: RoundSummary,
+    isCurrentRound: Boolean,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(CardDarkSurface)
+            .padding(14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Round ${summary.round}",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (isCurrentRound) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0A8B51).copy(alpha = 0.25f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "Current",
+                            color = Color(0xFF5AE2A0),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text(
+                    text = "Round",
+                    color = MutedText,
+                    fontSize = 12.sp,
+                    modifier = Modifier.width(56.dp),
+                    textAlign = TextAlign.End,
+                )
+                Text(
+                    text = "Total",
+                    color = MutedText,
+                    fontSize = 12.sp,
+                    modifier = Modifier.width(52.dp),
+                    textAlign = TextAlign.End,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        HorizontalDivider(color = SubtleBorder)
+        Spacer(modifier = Modifier.height(6.dp))
+
+        summary.playerScores.forEach { row ->
+            val style = colorStyleForIndex(row.colorIndex)
+            val deltaText = when {
+                !row.scoredInRound -> "—"
+                row.delta > 0 -> "+${row.delta}"
+                row.delta < 0 -> "−${-row.delta}"
+                else -> "+0"
+            }
+            val deltaColor = when {
+                !row.scoredInRound -> MutedText.copy(alpha = 0.6f)
+                row.delta > 0 -> Color(0xFF5AE2A0)
+                row.delta < 0 -> Color(0xFFFF8686)
+                else -> MutedText
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(style.container)
+                        .border(0.75.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                )
+                Spacer(modifier = Modifier.width(9.dp))
+                Text(
+                    text = row.playerName,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Text(
+                        text = deltaText,
+                        color = deltaColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.width(56.dp),
+                        textAlign = TextAlign.End,
+                    )
+                    Text(
+                        text = row.totalAfterRound.toString(),
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier.width(52.dp),
+                        textAlign = TextAlign.End,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RankBadge(rank: Int) {
+    val accentColor = when (rank) {
+        1 -> Color(0xFFFFD54F) // Gold
+        2 -> Color(0xFFE2E8F0) // Silver
+        else -> Color(0xFFF4A261) // Bronze
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color(0xCC121619))
+            .border(1.dp, accentColor.copy(alpha = 0.6f), RoundedCornerShape(9.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = rankLabel(rank),
+            color = accentColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun PlayerScoreCard(
     player: Player,
-    isLeader: Boolean,
+    rank: Int?,
     onEditPlayer: () -> Unit,
     onSubtractTap: () -> Unit,
     onScoreTap: () -> Unit,
@@ -700,10 +976,10 @@ private fun PlayerScoreCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Left: optional leader dot + player name (tap to rename/recolor/delete)
+            // Left: 1st/2nd/3rd rank label + player name (tap to rename/recolor/delete)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -712,13 +988,8 @@ private fun PlayerScoreCard(
                     .padding(vertical = 8.dp, horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (isLeader) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(style.content),
-                    )
+                if (rank != null) {
+                    RankBadge(rank = rank)
                     Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text(
@@ -733,7 +1004,7 @@ private fun PlayerScoreCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // Right: (-) button, tappable score number, (+) button
+            // Right: (-) button, tappable score number (defaults to Add), (+) button
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -795,6 +1066,7 @@ private fun PlayerScoreCard(
 @Composable
 private fun ScoreEntryDialog(
     player: Player,
+    roundNumber: Int,
     initialMode: ScoreEntryMode,
     onDismiss: () -> Unit,
     onApply: (ScoreEntryMode, Int) -> Unit,
@@ -851,7 +1123,7 @@ private fun ScoreEntryDialog(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "Current score: ${player.score}",
+                        text = "Current: ${player.score} · Round $roundNumber",
                         color = MutedText,
                         fontSize = 13.sp,
                     )
@@ -868,7 +1140,7 @@ private fun ScoreEntryDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF121619))
+                        .background(AppBackground)
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -933,9 +1205,9 @@ private fun ScoreEntryDialog(
                     placeholder = {
                         Text(
                             text = when (mode) {
-                                ScoreEntryMode.ADD -> "Amount to add"
-                                ScoreEntryMode.SUBTRACT -> "Amount to subtract"
-                                ScoreEntryMode.SET -> "New score"
+                                ScoreEntryMode.ADD -> "Points to add"
+                                ScoreEntryMode.SUBTRACT -> "Points to subtract"
+                                ScoreEntryMode.SET -> "Exact total score"
                             },
                             color = MutedText.copy(alpha = 0.65f),
                             modifier = Modifier.fillMaxWidth(),
@@ -992,7 +1264,7 @@ private fun ScoreEntryDialog(
                     parsedAmount == null || previewScore == null -> when (mode) {
                         ScoreEntryMode.ADD -> "Type points to add, or tap a quick button"
                         ScoreEntryMode.SUBTRACT -> "Type points to subtract, or tap a quick button"
-                        ScoreEntryMode.SET -> "Type the exact new score"
+                        ScoreEntryMode.SET -> "Type the exact new total score"
                     }
                     mode == ScoreEntryMode.ADD -> "${player.score} + $parsedAmount = $previewScore"
                     mode == ScoreEntryMode.SUBTRACT -> "${player.score} − $parsedAmount = $previewScore"
