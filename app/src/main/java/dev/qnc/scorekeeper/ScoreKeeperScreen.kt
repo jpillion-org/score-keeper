@@ -4,11 +4,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -655,23 +658,11 @@ fun ScoreKeeperScreen(
                         modifier = Modifier.padding(vertical = 24.dp),
                     )
                 } else if (historyTab == HistoryTab.BY_ROUND) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 20.dp),
-                    ) {
-                        items(
-                            items = roundSummaries,
-                            key = { it.round },
-                        ) { summary ->
-                            RoundSummaryCard(
-                                summary = summary,
-                                isCurrentRound = summary.round == boardState.currentRound,
-                            )
-                        }
-                    }
+                    RoundHistoryTable(
+                        summariesNewestFirst = roundSummaries,
+                        currentRound = boardState.currentRound,
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
                 } else {
                     LazyColumn(
                         modifier = Modifier
@@ -805,128 +796,211 @@ fun ScoreKeeperScreen(
 }
 
 @Composable
-private fun RoundSummaryCard(
-    summary: RoundSummary,
-    isCurrentRound: Boolean,
+private fun RoundHistoryTable(
+    summariesNewestFirst: List<RoundSummary>,
+    currentRound: Int,
 ) {
+    val chronologicalRounds = remember(summariesNewestFirst) {
+        summariesNewestFirst.asReversed()
+    }
+    val latestSummary = summariesNewestFirst.firstOrNull() ?: return
+    val players = latestSummary.playerScores
+
+    val horizontalScrollState = rememberScrollState()
+    val verticalScrollState = rememberScrollState()
+
+    // Start scrolled to the latest round column on the right when opened or when a new round is added.
+    LaunchedEffect(chronologicalRounds.size, horizontalScrollState.maxValue) {
+        if (horizontalScrollState.maxValue > 0) {
+            horizontalScrollState.scrollTo(horizontalScrollState.maxValue)
+        }
+    }
+
+    val playerColWidth = 108.dp
+    val roundColWidth = 58.dp
+    val totalColWidth = 56.dp
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(CardDarkSurface)
-            .padding(14.dp),
+            .border(1.dp, SubtleBorder, RoundedCornerShape(16.dp)),
     ) {
+        // Pinned Header Row: Player | R1 R2 R3 ... (scrollable) | Total
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF1F252C))
+                .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Text(
+                text = "Player",
+                color = MutedText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .width(playerColWidth)
+                    .padding(start = 12.dp, end = 6.dp),
+            )
+
             Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(horizontalScrollState),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "Round ${summary.round}",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (isCurrentRound) {
+                chronologicalRounds.forEach { summary ->
+                    val isCurrent = summary.round == currentRound
                     Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0A8B51).copy(alpha = 0.25f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        modifier = Modifier.width(roundColWidth),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Current",
-                            color = Color(0xFF5AE2A0),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = "R${summary.round}",
+                            color = if (isCurrent) Color(0xFF5AE2A0) else MutedText,
+                            fontSize = 12.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
                         )
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Text(
-                    text = "Round",
-                    color = MutedText,
-                    fontSize = 12.sp,
-                    modifier = Modifier.width(56.dp),
-                    textAlign = TextAlign.End,
-                )
-                Text(
-                    text = "Total",
-                    color = MutedText,
-                    fontSize = 12.sp,
-                    modifier = Modifier.width(52.dp),
-                    textAlign = TextAlign.End,
-                )
-            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(18.dp)
+                    .background(SubtleBorder),
+            )
+
+            Text(
+                text = "Total",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End,
+                modifier = Modifier
+                    .width(totalColWidth)
+                    .padding(start = 4.dp, end = 12.dp),
+            )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
         HorizontalDivider(color = SubtleBorder)
-        Spacer(modifier = Modifier.height(6.dp))
 
-        summary.playerScores.forEach { row ->
-            val style = colorStyleForIndex(row.colorIndex)
-            val deltaText = when {
-                !row.scoredInRound -> "—"
-                row.delta > 0 -> "+${row.delta}"
-                row.delta < 0 -> "−${-row.delta}"
-                else -> "+0"
-            }
-            val deltaColor = when {
-                !row.scoredInRound -> MutedText.copy(alpha = 0.6f)
-                row.delta > 0 -> Color(0xFF5AE2A0)
-                row.delta < 0 -> Color(0xFFFF8686)
-                else -> MutedText
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
+        // Vertically scrollable Player Rows, sharing the exact horizontalScrollState for round columns
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 360.dp)
+                .verticalScroll(verticalScrollState),
+        ) {
+            players.forEachIndexed { rowIndex, playerMeta ->
+                val style = colorStyleForIndex(playerMeta.colorIndex)
+                val rowBg = if (rowIndex % 2 == 0) Color.Transparent else Color(0x14FFFFFF)
+
+                Row(
                     modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(style.container)
-                        .border(0.75.dp, Color.White.copy(alpha = 0.3f), CircleShape),
-                )
-                Spacer(modifier = Modifier.width(9.dp))
-                Text(
-                    text = row.playerName,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Text(
-                        text = deltaText,
-                        color = deltaColor,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        modifier = Modifier.width(56.dp),
-                        textAlign = TextAlign.End,
+                        .fillMaxWidth()
+                        .background(rowBg)
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Pinned Player Name + color dot
+                    Row(
+                        modifier = Modifier
+                            .width(playerColWidth)
+                            .padding(start = 12.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(style.container)
+                                .border(0.75.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                        Text(
+                            text = playerMeta.playerName,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    // Horizontally scrollable +/- cells for each round
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(horizontalScrollState),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        chronologicalRounds.forEach { summary ->
+                            val cell = summary.playerScores.firstOrNull { it.playerId == playerMeta.playerId }
+                            val cellText = when {
+                                cell == null || !cell.scoredInRound -> "—"
+                                cell.delta > 0 -> "+${cell.delta}"
+                                cell.delta < 0 -> "−${-cell.delta}"
+                                else -> "+0"
+                            }
+                            val cellColor = when {
+                                cell == null || !cell.scoredInRound -> MutedText.copy(alpha = 0.45f)
+                                cell.delta > 0 -> Color(0xFF5AE2A0)
+                                cell.delta < 0 -> Color(0xFFFF8686)
+                                else -> MutedText
+                            }
+                            Text(
+                                text = cellText,
+                                color = cellColor,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                modifier = Modifier.width(roundColWidth),
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(20.dp)
+                            .background(SubtleBorder),
                     )
+
+                    // Pinned Running Total
                     Text(
-                        text = row.totalAfterRound.toString(),
+                        text = playerMeta.totalAfterRound.toString(),
                         color = Color.White,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        modifier = Modifier.width(52.dp),
                         textAlign = TextAlign.End,
+                        maxLines = 1,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier
+                            .width(totalColWidth)
+                            .padding(start = 4.dp, end = 12.dp),
                     )
                 }
             }
         }
+    }
+
+    if (chronologicalRounds.size > 3) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Swipe rounds left or right to scroll",
+            color = MutedText,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
