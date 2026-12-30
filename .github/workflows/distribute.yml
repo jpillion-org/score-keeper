@@ -22,13 +22,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build signed release APK
-        shell: bash -l {0}
+        shell: zsh -l {0}
         run: |
           source "$HOME/.android-keys/qnc-signing.env"
           ./gradlew assembleRelease
 
       - name: Upload to Firebase App Distribution
-        shell: bash -l {0}
+        shell: zsh -l {0}
         env:
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID || '1:599959178942:android:b766857bb73df6f59658ef' }}
           GROUPS: ${{ inputs.groups || 'family' }}
