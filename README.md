@@ -12,5 +12,5 @@ Clean dark-mode Android score keeper (`dev.qnc.scorekeeper`) with explicit round
 ## Distribution (Firebase App Distribution)
 - **Hub project**: `qnc-android-hub` (`599959178942`)
 - **Firebase App ID**: `1:599959178942:android:b766857bb73df6f59658ef`
-- **Default tester group**: `family`
+- **Default tester group**: `score-keeper`
 - **CI**: Mac mini self-hosted GitHub Actions runner (`jpillion-org/score-keeper`, `.github/workflows/distribute.yml`), triggered on `v*` tags or manual `workflow_dispatch`.

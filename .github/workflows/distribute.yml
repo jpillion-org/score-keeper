@@ -6,7 +6,7 @@ on:
       groups:
         description: "Firebase App Distribution tester groups"
         required: true
-        default: "family"
+        default: "score-keeper"
       release_notes:
         description: "Release notes"
         required: false
@@ -31,7 +31,7 @@ jobs:
         shell: zsh -l {0}
         env:
           FIREBASE_APP_ID: ${{ vars.FIREBASE_APP_ID || '1:599959178942:android:b766857bb73df6f59658ef' }}
-          GROUPS: ${{ inputs.groups || 'family' }}
+          GROUPS: ${{ inputs.groups || vars.FIREBASE_GROUPS || 'score-keeper' }}
           NOTES: ${{ inputs.release_notes || github.ref_name }}
         run: |
           qnc-distribute app/build/outputs/apk/release/app-release.apk \
